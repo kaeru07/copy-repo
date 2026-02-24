@@ -223,6 +223,7 @@
     <script>
         let charts = {};
         let allBattles = []; // 全データ保持（正規化済み）
+        const FILTER_STORAGE_KEY = 'analysisFilterState';
         let state = {
             maxBattles: null, // null = 全件
             myCharFilter: null, // null = 全キャラ
@@ -232,6 +233,9 @@
 
         // キャラクター表示順（localStorageから読み込み、なければ空配列）
         let customCharOrder = JSON.parse(localStorage.getItem('customCharOrder') || '[]');
+        const CHARACTER_LABELS = {
+            aki: 'A.K.I.', chunli: 'Chun-Li', cviper: 'C.Viper', honda: 'E.Honda'
+        };
 
         // Elo式の定数とキャラ補正値（データ分析により最適化）
         const ELO_K_VALUE = 340;
@@ -253,6 +257,27 @@
         // Chart.jsのデフォルト設定
         Chart.defaults.responsive = true;
         Chart.defaults.maintainAspectRatio = true;
+
+        function loadFilterState() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(FILTER_STORAGE_KEY) || '{}');
+                state.maxBattles = Number.isInteger(saved.maxBattles) ? saved.maxBattles : null;
+                state.myCharFilter = saved.myCharFilter || null;
+                state.matchTypeFilter = saved.matchTypeFilter || null;
+                state.minMatchCount = Math.max(1, parseInt(saved.minMatchCount) || 1);
+            } catch (e) {
+                console.warn('フィルタ状態の復元に失敗:', e);
+            }
+        }
+
+        function saveFilterState() {
+            localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(state));
+        }
+
+        function getCharacterDisplayName(char) {
+            if (!char) return '-';
+            return CHARACTER_LABELS[char] || char;
+        }
 
         // CSV列名の正規化（battle_time_jst/battle_type → timestamp/match_type）
         function normalizeBattle(raw) {
@@ -359,6 +384,9 @@
                                 // デバッグ: 19日のデータ件数を確認
                                 const jan19Count = allBattles.filter(b => b.battle_time_jst && b.battle_time_jst.startsWith('2026-01-19')).length;
                                 console.log(`✓ 2026-01-19のデータ: ${jan19Count}件`);
+
+                                // 保存済みフィルタ状態を復元
+                                loadFilterState();
 
                                 // フィルタUIを生成
                                 buildFilterUI();
@@ -471,7 +499,7 @@
                             <div style="display: flex; flex-wrap: wrap; gap: 10px;">
                                 <button class="filter-btn char-btn" data-type="myChar" data-value="" onclick="selectFilter('myChar', '')">全キャラ</button>
                                 ${myChars.map(c => `
-                                    <button class="filter-btn char-btn" data-type="myChar" data-value="${c}" onclick="selectFilter('myChar', '${c}')">${c}</button>
+                                    <button class="filter-btn char-btn" data-type="myChar" data-value="${c}" onclick="selectFilter('myChar', '${c}')">${getCharacterDisplayName(c)}</button>
                                 `).join('')}
                             </div>
                         </div>
@@ -548,6 +576,11 @@
             const reloadBtn = document.querySelector('.reload-btn');
             reloadBtn.insertAdjacentHTML('afterend', filterHTML);
 
+            const matchTypeEl = document.getElementById('filterMatchType');
+            const minMatchEl = document.getElementById('filterMinMatch');
+            if (matchTypeEl) matchTypeEl.value = state.matchTypeFilter || '';
+            if (minMatchEl) minMatchEl.value = state.minMatchCount;
+
             // 初期状態を反映
             updateFilterButtonStates();
 
@@ -563,6 +596,7 @@
                 state.myCharFilter = value || null;
             }
 
+            saveFilterState();
             updateFilterButtonStates();
             updateFilters();
         }
@@ -762,6 +796,7 @@
             state.matchTypeFilter = matchType || null;
             state.minMatchCount = minMatch;
 
+            saveFilterState();
             analyzeAndRender();
         }
 
@@ -775,6 +810,7 @@
             state.matchTypeFilter = null;
             state.minMatchCount = 1;
 
+            saveFilterState();
             updateFilterButtonStates();
             analyzeAndRender();
         }
@@ -983,10 +1019,10 @@
 
             // 5. ラウンド取得方法（勝ち筋/負け筋に分割）
             const winMethods = {
-                perfect: 0, ca: 0, sa: 0, od: 0, chip: 0, normal: 0
+                perfect: 0, ca: 0, sa: 0, od: 0, time: 0, doubleKO: 0, chip: 0, normal: 0
             };
             const loseMethods = {
-                perfect: 0, ca: 0, sa: 0, od: 0, chip: 0, normal: 0
+                perfect: 0, ca: 0, sa: 0, od: 0, time: 0, doubleKO: 0, chip: 0, normal: 0
             };
             let parseErrors = 0;
             const parseErrorRows = [];
@@ -1004,6 +1040,8 @@
                         else if (val === 7) methods.ca++;
                         else if (val === 6) methods.sa++;
                         else if (val === 5) methods.od++;
+                        else if (val === 4) methods.time++;
+                        else if (val === 3) methods.doubleKO++;
                         else if (val === 2) methods.chip++;
                         else if (val === 1) methods.normal++;  // 通常勝ち/負け
                         // else: 予期しない値は無視
@@ -1093,6 +1131,20 @@
                     maxLoseStreak = Math.max(maxLoseStreak, currentLoseStreak);
                 } else if (result === 'WIN') {
                     currentLoseStreak = 0;
+                }
+            });
+
+            // 8-2. 直近30戦の最大連勝数
+            const recentBattles = battles.slice(0, 30);
+            let currentWinStreak = 0;
+            let maxWinStreakRecent30 = 0;
+            recentBattles.forEach(b => {
+                const result = normalizeResult(b.result);
+                if (result === 'WIN') {
+                    currentWinStreak++;
+                    maxWinStreakRecent30 = Math.max(maxWinStreakRecent30, currentWinStreak);
+                } else {
+                    currentWinStreak = 0;
                 }
             });
 
@@ -1469,7 +1521,7 @@
                 charWinRates, oppWinRates,
                 winMethods, loseMethods,
                 mrData, mrStats, mrDiffData, avgMrDiff,
-                maxLoseStreak, avgExpectedWinRate, overPerformance,
+                maxLoseStreak, maxWinStreakRecent30, avgExpectedWinRate, overPerformance,
                 charExpectedList, mrRangeExpectedList,
                 firstRoundWinRate, firstRoundWinnerMatches,
                 comebackRate, down01Situations,
@@ -1510,15 +1562,15 @@
           </div>
           <div class="stat-card">
             <div class="stat-label tooltip-container">
-              最大連敗数
+              直近最大連勝数
               <span class="tooltip-text">連続敗北記録。メンタルの乱れや調子の悪化を示す指標。連敗時は休憩を取るのが効果的。</span>
             </div>
-            <div class="stat-value">${data.maxLoseStreak}</div>
-            <small style="opacity: 0.8;">連続敗北記録</small>
+            <div class="stat-value">${data.maxWinStreakRecent30}</div>
+            <small style="opacity: 0.8;">直近30戦の最大連勝（最大連敗: ${data.maxLoseStreak}）</small>
           </div>
           <div class="stat-card">
             <div class="stat-label tooltip-container">
-              平均MR差
+              対戦相手MR平均との差
               <span class="tooltip-text">相手MR - 自分MRの平均。プラスなら格上相手と対戦、マイナスなら格下相手。期待勝率と組み合わせて実力の伸びを判断します。</span>
             </div>
             <div class="stat-value">${data.avgMrDiff >= 0 ? '+' : ''}${data.avgMrDiff}</div>
@@ -2152,18 +2204,20 @@
             charts.winMethodsChart = new Chart(document.getElementById('winMethodsChart'), {
                 type: 'doughnut',
                 data: {
-                    labels: ['Perfect', 'CA', 'SA', 'OD', 'Chip', 'Normal'],
+                    labels: ['Perfect', 'CA', 'SA', 'OD', 'Time Up', 'Double KO', 'Chip', 'Normal'],
                     datasets: [{
                         data: [
                             data.winMethods.perfect,
                             data.winMethods.ca,
                             data.winMethods.sa,
                             data.winMethods.od,
+                            data.winMethods.time,
+                            data.winMethods.doubleKO,
                             data.winMethods.chip,
                             data.winMethods.normal
                         ],
                         backgroundColor: [
-                            '#28a745', '#20c997', '#17a2b8', '#007bff',
+                            '#28a745', '#20c997', '#17a2b8', '#007bff', '#6f42c1', '#d63384',
                             '#6610f2', '#343a40'
                         ]
                     }]
@@ -2210,18 +2264,20 @@
             charts.loseMethodsChart = new Chart(document.getElementById('loseMethodsChart'), {
                 type: 'doughnut',
                 data: {
-                    labels: ['Perfect', 'CA', 'SA', 'OD', 'Chip', 'Normal'],
+                    labels: ['Perfect', 'CA', 'SA', 'OD', 'Time Up', 'Double KO', 'Chip', 'Normal'],
                     datasets: [{
                         data: [
                             data.loseMethods.perfect,
                             data.loseMethods.ca,
                             data.loseMethods.sa,
                             data.loseMethods.od,
+                            data.loseMethods.time,
+                            data.loseMethods.doubleKO,
                             data.loseMethods.chip,
                             data.loseMethods.normal
                         ],
                         backgroundColor: [
-                            '#dc3545', '#fd7e14', '#ffc107', '#e83e8c',
+                            '#dc3545', '#fd7e14', '#ffc107', '#e83e8c', '#6f42c1', '#d63384',
                             '#6c757d', '#343a40'
                         ]
                     }]
