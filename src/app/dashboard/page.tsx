@@ -1,8 +1,9 @@
 import Link from 'next/link';
+import type { Route } from 'next';
 import { LogoutButton } from '@/components/logout-button';
 import { MobileShell } from '@/components/shell';
 
-const tables = [
+const tables: Array<{ key: string; label: string; description: string; href: Route }> = [
   { key: 'notes', label: 'notes', description: 'メモを管理します', href: '/dashboard/notes' },
   { key: 'tasks', label: 'tasks', description: '今後追加予定', href: '/dashboard' },
   { key: 'users', label: 'users', description: '今後追加予定', href: '/dashboard' }
