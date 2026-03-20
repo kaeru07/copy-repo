@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  min-height: 100%;
+  background: #f8fafc;
+}
+
+body {
+  @apply text-slate-900 antialiased;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+}
+
+.safe-bottom {
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
