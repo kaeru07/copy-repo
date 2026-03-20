@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
 export function MobileShell({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
@@ -13,7 +14,7 @@ export function MobileShell({ title, right, children }: { title: string; right?:
   );
 }
 
-export function Breadcrumb({ items }: { items: { href: string; label: string }[] }) {
+export function Breadcrumb({ items }: { items: { href: Route; label: string }[] }) {
   return (
     <nav className="text-sm text-slate-500">
       <ol className="flex items-center gap-2">
